@@ -17,5 +17,6 @@
   },
   "[sql]": {
     "editor.tabSize": 4
-  }
+  },
+  "python.terminal.useEnvFile": true
 }

@@ -1,6 +1,6 @@
 # Chicago Rideshare Demand Pipeline & KPI Dashboard
 
-**Live dashboard:** <Tableau Public link>  ·  **Data refreshed weekly** via GitHub Actions
+**Live dashboard:** [Tableau Public](https://public.tableau.com/app/profile/ibrahim.syed1008/viz/projectsyed/Chicagoridesharedemand)  ·  **Data through:** Sept 30, 2026 (Jan 2025 – Sep 2026)
 
 <!-- ![Dashboard screenshot](dashboard/screenshot.png) -->
 
@@ -10,9 +10,17 @@ changing? Framed for a city policy team deciding where to focus curb-management 
 See [docs/kpi_brief.md](docs/kpi_brief.md).
 
 ## Key findings
-- <finding + number + so-what>
-- <finding + number + so-what>
-- <finding + number + so-what>
+- **Demand is concentrated downtown.** Near North Side, Near West Side and the Loop generate 31% of
+  trips with a known pickup area, and the top 10 of 77 community areas generate 60%. Curb-management
+  efforts there reach the most trips.
+- **O'Hare's share is growing.** Trips starting or ending at O'Hare rose from 8.6% of all trips in
+  January 2025 to 13.6% in September 2026, even as total trips fell 2.8% year over year (Jan–Sep).
+  Airport curb capacity is becoming a bigger part of the picture.
+- **Fees now take a third of what riders pay.** Fees and surcharges rose from 22% of trip totals in
+  Jan–Sep 2025 to 33% in Jan–Sep 2026, or $5.40 to $9.10 per trip. The rise is steady rather than a
+  one-time step, and fastest from March to June 2026. The City's congestion surcharge rose from $1.13
+  to $1.50 per ride on Jan 6, 2026, which explains only part of it; the data's "additional charges"
+  field lumps taxes, city fees and other charges together, so the rest can't be attributed.
 
 Full write-up: [docs/insights_memo.md](docs/insights_memo.md)
 
@@ -29,13 +37,14 @@ DuckDB + dbt  (staging → star schema → KPI mart, with tests)
         │  src/export.py + analysis/*.sql
         ▼
 dashboard/*.csv  ──►  Tableau Public
-GitHub Actions runs extract → dbt build → export every Monday.
+GitHub Actions runs extract → dbt build → export every Monday. The Tableau Public viz
+is built from the exported CSVs, so it updates when the workbook is republished.
 ```
 
 <!-- Replace with a screenshot of the dbt lineage graph (dbt docs serve). -->
 
 ## Data quality
-<N> checks; <Y>% of rows pass every check. Full report: [docs/dq_report.md](docs/dq_report.md)
+11 checks on 7.5M September 2025 trips; 99.99% of rows pass every check. Full report: [docs/dq_report.md](docs/dq_report.md)
 
 ## Design decisions
 - **Two-tier data:** one month of trip-level data for quality checks and trip-level metrics,
