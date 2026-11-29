@@ -1,18 +1,92 @@
 name: rideshare-pipeline
 
+# Weekly refresh. The hourly aggregate history (data/raw/hourly_od) lives in the
+# Actions cache. Each run fetches only the days missing from that cache plus the
+# last 45 days, one parallel job per month, so a lost or evicted cache rebuilds
+# itself in about an hour instead of breaking the refresh.
+
 on:
   schedule:
     - cron: "17 13 * * 1"        # Mondays 13:17 UTC (early morning in Chicago)
   workflow_dispatch:
     inputs:
-      start:
-        description: "Backfill start date (YYYY-MM-DD). Leave blank for the last 45 days."
+      refetch_from:
+        description: "Re-fetch every day from this date (YYYY-MM-DD). Leave blank to fetch only missing days and the last 45 days."
         required: false
 
+concurrency:
+  group: rideshare-pipeline
+  cancel-in-progress: false
+
 jobs:
-  refresh:
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 15
+    outputs:
+      ranges: ${{ steps.plan.outputs.ranges }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Restore cached data
+        uses: actions/cache/restore@v4
+        with:
+          path: data/raw/hourly_od
+          key: hourly-od-${{ github.run_id }}
+          restore-keys: hourly-od-
+
+      - name: Plan which days to fetch
+        id: plan
+        env:
+          REFETCH_FROM: ${{ inputs.refetch_from }}
+        run: echo "ranges=$(python src/partitions.py plan --refetch-from "$REFETCH_FROM")" >> "$GITHUB_OUTPUT"
+
+  extract:
+    needs: plan
+    name: extract ${{ matrix.range.start }} to ${{ matrix.range.end }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4              # each job runs 4 queries at a time; stay polite to the API
+      matrix:
+        range: ${{ fromJSON(needs.plan.outputs.ranges) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - run: pip install requests pandas pyarrow python-dotenv
+
+      - name: Extract
+        env:
+          SODA_APP_TOKEN: ${{ secrets.SODA_APP_TOKEN }}
+          START: ${{ matrix.range.start }}
+          END: ${{ matrix.range.end }}
+        run: python src/extract.py agg --start "$START" --end "$END"
+
+      # Upload whatever succeeded, even if some days failed; the build job
+      # keeps them and the next run fetches the rest.
+      - name: Upload fetched days
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hourly-od-${{ matrix.range.start }}
+          path: data/raw/hourly_od/
+          if-no-files-found: ignore
+          retention-days: 3
+
+  build:
+    needs: extract
+    if: ${{ !cancelled() }}       # still save partial progress if some months failed
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: write
     steps:
@@ -32,19 +106,22 @@ jobs:
           key: hourly-od-${{ github.run_id }}
           restore-keys: hourly-od-
 
-      - name: Extract
-        env:
-          SODA_APP_TOKEN: ${{ secrets.SODA_APP_TOKEN }}
-        run: |
-          START="${{ github.event.inputs.start }}"
-          if [ -z "$START" ]; then START=$(date -u -d '45 days ago' +%F); fi
-          python src/extract.py agg --start "$START"
+      - name: Add newly fetched days
+        uses: actions/download-artifact@v4
+        continue-on-error: true     # no artifacts if every extract job failed
+        with:
+          pattern: hourly-od-*
+          path: data/raw/hourly_od
+          merge-multiple: true
 
       - name: Save data to cache
         uses: actions/cache/save@v4
         with:
           path: data/raw/hourly_od
-          key: hourly-od-${{ github.run_id }}
+          key: hourly-od-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Check every day is present
+        run: python src/partitions.py check
 
       - name: Build and test models
         working-directory: dbt_rideshare
@@ -58,8 +135,7 @@ jobs:
 
       - name: Commit refreshed CSVs
         run: |
-          # Refuse to replace full-history CSVs with a partial export (e.g. a runner
-          # whose data cache is missing or holds only the last 45 days).
+          # Refuse to replace full-history CSVs with a partial export.
           new=$(wc -l < dashboard/daily_kpis.csv)
           old=$(git show HEAD:dashboard/daily_kpis.csv | wc -l)
           if [ "$new" -lt "$old" ]; then

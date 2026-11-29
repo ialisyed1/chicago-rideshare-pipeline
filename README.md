@@ -52,7 +52,9 @@ is built from the exported CSVs, so it updates when the workbook is republished.
   millions of rows a year, too much for a laptop and a free scheduler.
 - **ELT:** raw data stays as text; all typing happens in dbt staging models.
 - **Idempotent loads:** each day is its own file, overwritten on re-run. The weekly job
-  re-pulls the last 45 days to catch late or corrected records.
+  re-pulls the last 45 days to catch late or corrected records, plus any days missing from its
+  cached history (fetched one month per parallel job), so a lost cache rebuilds itself. It only
+  commits new CSVs when every day is present.
 - **Reconciliation:** `src/reconcile.py` checks that aggregated daily counts match trip-level counts.
 
 ## Project structure
@@ -64,6 +66,7 @@ src/
   reconcile.py        trip-level vs aggregated count check
   export.py           runs analysis/*.sql → dashboard/*.csv
   run_pipeline.py     runs every step in order
+  partitions.py       plans which days CI fetches; checks for missing days
 analysis/             export SQL for the dashboard
 dbt_rideshare/        dbt project (sources, staging, marts, tests, seed)
 docs/                 KPI brief, data dictionary, DQ report, insights memo
