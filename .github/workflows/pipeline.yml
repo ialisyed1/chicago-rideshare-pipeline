@@ -58,6 +58,14 @@ jobs:
 
       - name: Commit refreshed CSVs
         run: |
+          # Refuse to replace full-history CSVs with a partial export (e.g. a runner
+          # whose data cache is missing or holds only the last 45 days).
+          new=$(wc -l < dashboard/daily_kpis.csv)
+          old=$(git show HEAD:dashboard/daily_kpis.csv | wc -l)
+          if [ "$new" -lt "$old" ]; then
+            echo "::error::daily_kpis.csv would shrink from $old to $new lines; runner is missing history. Not committing."
+            exit 1
+          fi
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           git add dashboard/*.csv
